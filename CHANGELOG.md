@@ -23,6 +23,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   exact diffs against `MstNode` over 60 batches, that a lookup reads only one
   path, and that covering proofs alone suffice to invert every batch back to
   the previous root.
+- `proto-blue-repo`: `verify_commit_event`, verification of a firehose
+  `#commit` event by inversion (sync v1.1), from the event and the account's
+  signing key alone. It checks that the CAR's first root is the event's
+  commit, that the commit is for the event's repo and rev and is signed by the
+  key (strict), that the ops are well formed and name distinct paths, and that
+  the signed tree holds every created or updated record and none that was
+  deleted. It then undoes every op on the signed tree, reading only the
+  event's blocks, and requires the result to be the tree at `prevData`: the
+  ops are exactly the change between the two trees. Each failure has its own
+  `CommitEventError` variant. Two of them mean the event can't be checked
+  rather than that it is wrong: `NotInvertible` (no `prevData`, as before
+  sync v1.1) and `MissingBlock(cid)` (the event lacks a block the check
+  needs). It does not check that `prevData` is the tree the consumer last
+  saw; chaining events is the caller's part. `tooBig` and `rebase` are
+  ignored. Op rules follow the `subscribeRepos` lexicon and the reference
+  implementation: a create has a `cid` and no `prev`, an update has both and
+  they differ, a delete has only `prev`; the order of ops doesn't matter.
+  `invert_ops` is the tree part alone, over any `BlockSource`. A tree topped
+  by more keyless nodes than an MST has layers is refused before it is walked
+  (loading one recursed once per node). Tests build signed events from
+  covering proofs and cover each rejection, including a missing op, a surplus
+  op and a wrong `prev`, checking the tree the inversion arrived at.
+- `interop-test-files/firehose/commit-proof-fixtures.json`, from
+  `atproto-interop-tests`, and a test that runs it: root CIDs before and
+  after each commit match, `Mst::covering_proof` over the touched keys gives
+  exactly the fixture's `blocksInProof` in all six cases, and `invert_ops`
+  recovers the previous root from those blocks alone.
 
 ### Changed
 - `proto-blue-crypto`, `proto-blue-oauth`: k256 and p256 0.14 (ecdsa 0.17,

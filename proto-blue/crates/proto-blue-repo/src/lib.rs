@@ -44,6 +44,7 @@ pub mod error;
 pub mod firehose;
 #[cfg(feature = "firehose-client")]
 pub mod firehose_client;
+pub mod inversion;
 pub mod mst;
 pub mod proofs;
 pub mod repo;
@@ -65,6 +66,7 @@ pub use firehose::{
 };
 #[cfg(feature = "firehose-client")]
 pub use firehose_client::Firehose;
+pub use inversion::{CommitEventError, VerifiedCommit, invert_ops, verify_commit_event};
 pub use mst::{Leaf, MstNode, NodeEntry};
 pub use proofs::{
     RecordCidClaim, commit_proof, covering_proof, proof_for_key, proof_for_left_sibling,

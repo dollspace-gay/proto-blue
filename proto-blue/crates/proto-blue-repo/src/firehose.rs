@@ -18,7 +18,9 @@
 //! Per the lexicon, both commit and sync events embed a CAR file in the
 //! `blocks` field. Decoding that CAR and verifying the commit is the
 //! caller's responsibility — use [`crate::verify_repo_car`] or
-//! [`crate::verify_diff_car`] once you have the bytes.
+//! [`crate::verify_diff_car`] once you have the bytes. A `#commit` event
+//! that carries `prevData` can be verified on its own with
+//! [`crate::verify_commit_event`].
 
 use proto_blue_lex_data::{Cid, LexValue};
 use std::collections::BTreeMap;
