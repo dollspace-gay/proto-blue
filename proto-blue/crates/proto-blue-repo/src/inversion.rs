@@ -205,7 +205,7 @@ pub fn verify_commit_event(
     // The reference reads each created or updated record out of the event.
     // Checked last, so an event that is wrong is reported as wrong rather
     // than as incomplete.
-    for op in &event.ops {
+    for op in event.ops.iter().filter(|op| !is_noop_update(op)) {
         if let Some(cid) = &op.cid
             && !blocks.has(cid)
         {
@@ -279,6 +279,9 @@ pub fn invert_ops(
     let mut ordered: Vec<&RepoOp> = ops.iter().collect();
     ordered.sort_by_key(|&op| (op.action != RepoOpAction::Delete, op.path.as_str()));
     for op in ordered {
+        if is_noop_update(op) {
+            continue;
+        }
         tree = match (op.action, &op.prev) {
             (RepoOpAction::Create, _) => tree.delete(&op.path, blocks)?,
             (RepoOpAction::Update, Some(prev)) => tree.update(&op.path, prev.clone(), blocks)?,
@@ -300,9 +303,17 @@ pub fn invert_ops(
 /// CID. For deletions, null." On `repoOp.prev`: "For updates and deletes,
 /// the previous record CID (required for inductive firehose). For creations,
 /// field should not be defined." The reference (`parseCommitOps`) enforces
-/// exactly that, and doesn't count an update whose `cid` equals its `prev`
-/// as an operation (`IsUpdate`): it changes nothing, so it isn't part of the
-/// difference between two trees.
+/// exactly that. An update whose `cid` equals its `prev` is allowed: the
+/// reference doesn't count it as an operation (`IsUpdate`), and hosts do
+/// emit them when a record is rewritten unchanged. See [`is_noop_update`].
+/// An update whose `cid` equals its `prev`: the record was rewritten with
+/// the same content. The tree is unchanged at its path, so it has nothing to
+/// undo and no new record to carry. It is still checked against the signed
+/// tree like any update.
+fn is_noop_update(op: &RepoOp) -> bool {
+    op.action == RepoOpAction::Update && op.cid.is_some() && op.cid == op.prev
+}
+
 fn check_op(op: &RepoOp) -> Result<(), CommitEventError> {
     let invalid = |reason| {
         Err(CommitEventError::InvalidOp {
@@ -322,9 +333,6 @@ fn check_op(op: &RepoOp) -> Result<(), CommitEventError> {
         (RepoOpAction::Create, Some(_), None) => Ok(()),
         (RepoOpAction::Create, None, _) => invalid("create without a cid"),
         (RepoOpAction::Create, _, Some(_)) => invalid("create with a prev"),
-        (RepoOpAction::Update, Some(cid), Some(prev)) if cid == prev => {
-            invalid("update to the same cid")
-        }
         (RepoOpAction::Update, Some(_), Some(_)) => Ok(()),
         (RepoOpAction::Update, None, _) => invalid("update without a cid"),
         (RepoOpAction::Delete, None, Some(_)) => Ok(()),
@@ -582,6 +590,59 @@ mod tests {
         let before = base(300);
         let (parts, _) = event_parts(&before, &[update(&nth(&before, 150), "changed")]);
         check(&parts).unwrap();
+    }
+
+    /// An update to the same CID: a record rewritten unchanged. The event
+    /// carries no record block for it, as the record didn't change.
+    fn noop_update(path: &str, cid: &Cid) -> RepoOp {
+        RepoOp {
+            action: RepoOpAction::Update,
+            path: path.to_owned(),
+            cid: Some(cid.clone()),
+            prev: Some(cid.clone()),
+        }
+    }
+
+    #[test]
+    fn an_update_to_the_same_cid_verifies() {
+        let before = base(300);
+        let k = nth(&before, 150);
+        let unchanged = before[&k].clone();
+
+        // On its own: the tree didn't change.
+        let (mut alone, _) = event_parts(&before, &[]);
+        alone.ops.push(noop_update(&k, &unchanged));
+        alone.cover(&k);
+        assert!(!alone.blocks.has(&unchanged));
+        check(&alone).unwrap();
+
+        // Next to ops that did change it.
+        let (mut mixed, _) = event_parts(
+            &before,
+            &[
+                create(&fresh(1), "new"),
+                update(&nth(&before, 10), "changed"),
+            ],
+        );
+        mixed.ops.push(noop_update(&k, &unchanged));
+        mixed.cover(&k);
+        check(&mixed).unwrap();
+        mixed.ops.reverse();
+        check(&mixed).unwrap();
+    }
+
+    #[test]
+    fn an_update_to_the_same_cid_is_still_checked_against_the_tree() {
+        let before = base(300);
+        let k = nth(&before, 150);
+        let (mut parts, _) = event_parts(&before, &[]);
+        parts.ops.push(noop_update(&k, &cid_of("not its value")));
+        parts.cover(&k);
+        assert!(matches!(
+            check(&parts),
+            Err(CommitEventError::RecordMismatch { path, found })
+                if path == k && found == Some(before[&k].clone())
+        ));
     }
 
     #[test]
@@ -1060,13 +1121,6 @@ mod tests {
                 None,
                 some(),
                 "update without a cid",
-            ),
-            (
-                RepoOpAction::Update,
-                existing.clone(),
-                some(),
-                some(),
-                "update to the same cid",
             ),
             (
                 RepoOpAction::Delete,
