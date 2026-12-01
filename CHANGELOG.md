@@ -38,8 +38,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   needs). It does not check that `prevData` is the tree the consumer last
   saw; chaining events is the caller's part. `tooBig` and `rebase` are
   ignored. Op rules follow the `subscribeRepos` lexicon and the reference
-  implementation: a create has a `cid` and no `prev`, an update has both and
-  they differ, a delete has only `prev`; the order of ops doesn't matter.
+  implementation: a create has a `cid` and no `prev`, an update has both, a
+  delete has only `prev`; the order of ops doesn't matter. An update whose
+  `cid` equals its `prev` (a record rewritten unchanged, which hosts do emit)
+  is checked against the signed tree but has nothing to undo, and needs no
+  record block.
   `invert_ops` is the tree part alone, over any `BlockSource`. A tree topped
   by more keyless nodes than an MST has layers is refused before it is walked
   (loading one recursed once per node). Tests build signed events from
